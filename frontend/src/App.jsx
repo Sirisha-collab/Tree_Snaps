@@ -2,16 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, X } from 'lucide-react'
 import Landing from './components/Landing'
 import AppHeader from './components/AppHeader'
-import Composer from './components/Composer'
 import Analyzing from './components/Analyzing'
 import Results from './components/Results'
 import CameraModal from './components/CameraModal'
 import HistoryDrawer from './components/HistoryDrawer'
-import { analyzeTree, apiUrl, downloadReport, getAnalysis, getHealth, photosFromResult, reanalyze } from './lib/api'
+import { analyzeTree, apiUrl, downloadReport, getAnalysis, photosFromResult, reanalyze } from './lib/api'
 import { MAX_PHOTOS } from './lib/constants'
 
 const DEFAULT_ORDER = ['whole_tree', 'leaves', 'bark', 'roots', 'trunk', 'flowers', 'fruit']
 const MAX_MB = 15
+
+// Built-in helpers, so this file doesn't depend on lib/uid.js or a newer lib/api.js.
+// crypto.randomUUID() is missing on plain-http pages (e.g. an iPhone opening http://<PC-IP>:5173).
+const uid = () =>
+  globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+const isIOS = () =>
+  /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
 function Toast({ toast, onClose }) {
   useEffect(() => {
@@ -22,7 +28,7 @@ function Toast({ toast, onClose }) {
   if (!toast) return null
   const err = toast.type === 'error'
   return (
-    <div className="fixed inset-x-0 bottom-5 z-[60] flex justify-center px-4">
+    <div className="fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-[60] flex justify-center px-4">
       <div role="status" className={`flex max-w-lg animate-fade-up items-start gap-3 rounded-2xl px-5 py-4 text-sm font-medium shadow-2xl ${err ? 'bg-rose-950 text-rose-50' : 'bg-forest-900 text-emerald-50'}`}>
         {err ? <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-300" /> : <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />}
         <span className="flex-1">{toast.msg}</span>
@@ -35,100 +41,81 @@ function Toast({ toast, onClose }) {
 export default function App() {
   const [view, setView] = useState('home')
   const [photos, setPhotos] = useState([])
-  const [options, setOptions] = useState({ circumference: '', region: '', speciesHint: '' })
   const [result, setResult] = useState(null)
-  const [requested, setRequested] = useState([])
   const [camera, setCamera] = useState({ open: false, label: 'whole_tree' })
   const [historyOpen, setHistoryOpen] = useState(false)
   const [toast, setToast] = useState(null)
-  const [health, setHealth] = useState(null)
   const [downloading, setDownloading] = useState(false)
+  const [scanPhotos, setScanPhotos] = useState(null)
   const fileInput = useRef(null)
-  const pendingLabel = useRef(null)
+  // When adding photos to an existing result: the photos it already has, and the view the AI asked for.
+  const appendBase = useRef(null)
+  const appendLabel = useRef(null)
 
   const notify = useCallback((msg, type = 'info') => setToast({ msg, type, at: Date.now() }), [])
   const closeToast = useCallback(() => setToast(null), [])
 
-  useEffect(() => { getHealth().then(setHealth).catch(() => setHealth(null)) }, [])
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }) }, [view])
 
-  // ------------------------------------------------------------ photos
-  const addFiles = useCallback((files, label) => {
+  // ------------------------------------------------------------ photos -> straight to analysis
+  const toPhotos = (files, existing, firstLabel) => {
     const valid = []
     for (const f of files) {
-      if (!f.type.startsWith('image/')) { notify(`${f.name} is not an image.`, 'error'); continue }
+      if (!f.type.startsWith('image/') && !/\.(heic|heif)$/i.test(f.name)) { notify(`${f.name} is not an image.`, 'error'); continue }
       if (f.size > MAX_MB * 1024 * 1024) { notify(`${f.name} is larger than ${MAX_MB} MB.`, 'error'); continue }
       valid.push(f)
     }
-    if (!valid.length) return
-    setPhotos((current) => {
-      const room = MAX_PHOTOS - current.length
-      if (room <= 0) { notify(`Maximum ${MAX_PHOTOS} photos per scan. Remove one first.`, 'error'); return current }
-      if (valid.length > room) notify(`Only ${room} more photo${room > 1 ? 's' : ''} can be added.`, 'error')
-      const used = new Set(current.map((p) => p.label))
-      const added = valid.slice(0, room).map((file, i) => {
-        let lbl = i === 0 && label ? label : DEFAULT_ORDER.find((l) => !used.has(l)) || 'other'
-        used.add(lbl)
-        return { id: crypto.randomUUID(), file, preview: URL.createObjectURL(file), label: lbl }
-      })
-      return [...current, ...added]
+    if (valid.length > MAX_PHOTOS) notify(`Only the first ${MAX_PHOTOS} photos are used.`, 'error')
+    const used = new Set(existing.map((p) => p.label))
+    return valid.slice(0, MAX_PHOTOS).map((file, i) => {
+      const lbl = (i === 0 && firstLabel && !used.has(firstLabel) ? firstLabel : null)
+        || DEFAULT_ORDER.find((l) => !used.has(l)) || 'other'
+      used.add(lbl)
+      return { id: uid(), file, preview: URL.createObjectURL(file), label: lbl }
     })
-    setView('compose')
-  }, [notify])
-
-  const openCamera = (label = null) => {
-    const used = new Set(photos.map((p) => p.label))
-    setCamera({ open: true, label: label || DEFAULT_ORDER.find((l) => !used.has(l)) || 'other' })
-  }
-  const openUpload = (label = null, files = null) => {
-    if (files) { addFiles(files, label); return }
-    pendingLabel.current = label
-    fileInput.current?.click()
   }
 
-  const reset = () => {
-    photos.forEach((p) => URL.revokeObjectURL(p.preview))
-    setPhotos([])
-    setOptions({ circumference: '', region: '', speciesHint: '' })
-    setResult(null)
-    setRequested([])
-  }
-
-  // ------------------------------------------------------------ analysis
-  const analyze = async () => {
-    if (!photos.length) return
-    const circ = parseFloat(options.circumference)
-    if (options.circumference && (!Number.isFinite(circ) || circ < 5 || circ > 3000)) {
-      notify('Circumference should be between 5 and 3000 cm.', 'error'); return
-    }
+  const runAnalysis = async (list) => {
+    setPhotos(list)
     setView('analyzing')
     try {
-      const minWait = new Promise((r) => setTimeout(r, 1800)) // let the animation breathe
-      const [data] = await Promise.all([
-        analyzeTree({ photos, circumference: Number.isFinite(circ) ? circ : null, region: options.region.trim(), speciesHint: options.speciesHint.trim() }),
-        minWait,
-      ])
+      const [data] = await Promise.all([analyzeTree({ photos: list }), new Promise((r) => setTimeout(r, 1800))])
       setResult(data)
-      setRequested([])
       setView('result')
     } catch (e) {
       notify(e.message, 'error')
-      setView('compose')
+      setView(result ? 'result' : 'home')
     }
   }
 
-  const addPhotosTo = async (res) => {
-    try {
-      if (!photos.length) setPhotos(await photosFromResult(res))
-    } catch {
-      notify('Could not reload the original photos; please add them again.', 'error')
+  const handleFiles = async (files, label) => {
+    if (appendBase.current) {
+      // "Add photos" on a result: keep the earlier photos, add the new ones, re-analyse.
+      const basePromise = appendBase.current
+      appendBase.current = null
+      let base = []
+      try { base = await basePromise } catch { notify('Could not reload the earlier photos; using only the new ones.', 'error') }
+      const added = toPhotos(files, base, appendLabel.current)
+      if (!added.length) return
+      const keep = base.slice(0, Math.max(0, MAX_PHOTOS - added.length))
+      return runAnalysis([...keep, ...added])
     }
-    setOptions({ circumference: res.inputs?.circumference_cm ?? '', region: res.inputs?.region ?? '', speciesHint: res.inputs?.species_hint ?? '' })
-    setRequested(res.requested_views || [])
-    setView('compose')
+    const list = toPhotos(files, [], label)
+    if (!list.length) return
+    photos.forEach((p) => URL.revokeObjectURL(p.preview))
+    setResult(null)
+    runAnalysis(list)
   }
 
-  const [scanPhotos, setScanPhotos] = useState(null)
+  const openUpload = () => { appendBase.current = null; fileInput.current?.click() }
+
+  // Opens the picker synchronously (iPhone Safari needs that), while earlier photos load in the background.
+  const addPhotosTo = (res) => {
+    appendBase.current = photos.length ? Promise.resolve(photos) : photosFromResult(res)
+    appendLabel.current = res.requested_views?.[0]?.view || 'leaves'
+    fileInput.current?.click()
+  }
+
   const correct = async (hint) => {
     const previous = result
     setScanPhotos(previous.photos.map((p) => ({ id: `${previous.id}-${p.index}`, preview: apiUrl(p.url) })))
@@ -162,29 +149,28 @@ export default function App() {
 
   const download = async () => {
     setDownloading(true)
-    try { await downloadReport(result); notify('PDF report downloaded.') } catch (e) { notify(e.message, 'error') } finally { setDownloading(false) }
+    try { await downloadReport(result); notify(isIOS() ? 'Report opened. Tap Share to save it to Files or send it.' : 'PDF report downloaded.') } catch (e) { notify(e.message, 'error') } finally { setDownloading(false) }
+  }
+
+  const goHome = () => {
+    photos.forEach((p) => URL.revokeObjectURL(p.preview))
+    setPhotos([])
+    setResult(null)
+    setView('home')
   }
 
   // ------------------------------------------------------------ render
-  const goHome = () => { reset(); setView('home') }
-
   return (
     <>
       {view === 'home' && (
-        <Landing health={health} onTakePhoto={() => openCamera('whole_tree')} onUpload={() => openUpload()}
-          onDropFiles={(f) => addFiles(f)} onOpenHistory={() => setHistoryOpen(true)} />
+        <Landing onTakePhoto={() => setCamera({ open: true, label: 'whole_tree' })} onUpload={openUpload}
+          onDropFiles={(f) => handleFiles(f)} />
       )}
 
-      {(view === 'compose' || view === 'result') && (
+      {view === 'result' && result && (
         <div className="min-h-[100svh] bg-gradient-to-b from-cream-50 via-cream-50 to-cream-100">
-          <AppHeader onHome={goHome} onOpenHistory={() => setHistoryOpen(true)} onNew={view === 'result' ? goHome : null} />
-          {view === 'compose' && (
-            <Composer photos={photos} setPhotos={setPhotos} options={options} setOptions={setOptions}
-              onTakePhoto={openCamera} onUpload={openUpload} onAnalyze={analyze} requested={requested} />
-          )}
-          {view === 'result' && result && (
-            <Results result={result} onAddPhotos={addPhotosTo} onNew={goHome} onDownload={download} downloading={downloading} onCorrect={correct} />
-          )}
+          <AppHeader onHome={goHome} onOpenHistory={() => setHistoryOpen(true)} onNew={goHome} />
+          <Results result={result} onAddPhotos={addPhotosTo} onNew={goHome} onDownload={download} downloading={downloading} onCorrect={correct} />
         </div>
       )}
 
@@ -192,12 +178,12 @@ export default function App() {
 
       <CameraModal open={camera.open} label={camera.label}
         onClose={() => setCamera((c) => ({ ...c, open: false }))}
-        onCapture={(files) => { setCamera((c) => ({ ...c, open: false })); addFiles(files, camera.label) }} />
+        onCapture={(files) => { setCamera((c) => ({ ...c, open: false })); handleFiles(files, camera.label) }} />
 
       <HistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} onSelect={openFromHistory} />
 
-      <input ref={fileInput} type="file" accept="image/*" multiple className="hidden"
-        onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; addFiles(f, pendingLabel.current) }} />
+      <input ref={fileInput} type="file" accept="image/*,.heic,.heif" multiple className="hidden"
+        onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) handleFiles(f) }} />
 
       <Toast toast={toast} onClose={closeToast} />
     </>
