@@ -60,7 +60,7 @@ export default function Results({ result, onAddPhotos, onNew, onDownload, downlo
       <div className="pointer-events-none absolute -left-40 top-20 h-[480px] w-[480px] rounded-full bg-emerald-300/20 blur-3xl" />
       <div className="pointer-events-none absolute -right-40 top-[600px] h-[420px] w-[420px] rounded-full bg-amber-200/30 blur-3xl" />
 
-      <div className="relative mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+      <div className="relative mx-auto max-w-7xl px-5 pt-8 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-8 sm:py-10">
         <QuickAnswer key={result.id} summary={result.summary} confidence={id.confidence} onCorrect={onCorrect} />
 
         {/* ------------------------------------------------ HERO */}
@@ -157,7 +157,7 @@ export default function Results({ result, onAddPhotos, onNew, onDownload, downlo
                 </div>
               )}
             </div>
-            <button onClick={() => onAddPhotos(result)} className="btn-primary shrink-0"><Camera className="h-5 w-5" /> Add photos & re-analyse</button>
+            <button onClick={() => onAddPhotos(result)} className="btn-primary shrink-0"><Camera className="h-5 w-5" /> Add a photo & re-check</button>
           </div>
         )}
 
@@ -204,12 +204,6 @@ export default function Results({ result, onAddPhotos, onNew, onDownload, downlo
                 </div>
               )}
 
-              {!age.circumference_cm && (
-                <button onClick={() => onAddPhotos(result)} className="mt-6 flex w-full items-center gap-3 rounded-2xl border border-dashed border-bark-500/40 p-4 text-left text-sm transition hover:bg-cream-100">
-                  <Ruler className="h-5 w-5 shrink-0 text-bark-700" />
-                  <span><b>Improve this estimate:</b> measure the trunk circumference at chest height (1.3 m) and re-analyse.</span>
-                </button>
-              )}
 
               <button onClick={() => setShowDisclaimer((s) => !s)} className="mt-5 flex items-center gap-1.5 text-xs font-semibold text-forest-900/55 hover:text-forest-900">
                 <Info className="h-3.5 w-3.5" /> Why is this a range? <ChevronDown className={`h-3.5 w-3.5 transition ${showDisclaimer ? 'rotate-180' : ''}`} />
