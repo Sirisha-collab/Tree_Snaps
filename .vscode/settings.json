@@ -1,0 +1,7 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/backend/.venv",
+  "python.analysis.extraPaths": ["${workspaceFolder}/backend"],
+  "files.associations": { "*.css": "tailwindcss" },
+  "editor.quickSuggestions": { "strings": "on" },
+  "search.exclude": { "**/node_modules": true, "**/.venv": true, "**/dist": true }
+}
